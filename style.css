@@ -311,6 +311,40 @@
     pointer-events: none;
 }
 
+/* 정보(i) 아이콘으로 설명 숨김: 평소엔 숨기고, 마우스 올리면 툴팁(title), 클릭하면 아래에 펼침 */
+.mf-info {
+    display: inline-flex;
+    align-items: center;
+    margin: 0 0 0 calc(var(--mf-sp) * 1.5);
+    padding: 0 2px;
+    background: none;
+    border: 0;
+    color: inherit;
+    font-size: 0.9em;
+    opacity: 0.55;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.mf-info:hover,
+.mf-item.mf-info-open .mf-info {
+    opacity: 1;
+}
+
+.mf-info-desc {
+    display: none;
+}
+
+.mf-item.mf-info-open > .mf-info-desc {
+    display: block;
+}
+
+/* 우클릭 모드일 때 마우스 홀드 슬라이더 비활성 표시 */
+.mf-range.mf-disabled {
+    opacity: 0.4;
+    pointer-events: none;
+}
+
 /* 안내 문구가 마지막 자식이어도 마지막 옵션의 아래 여백은 0 */
 .mf-item:last-of-type {
     padding-bottom: 0;
@@ -385,7 +419,8 @@
 }
 
 .mf-item + .mf-item {
-    border-top: 1px solid var(--mf-line);
+    border-top: 1px dashed var(--mf-line);
+    border-top-color: color-mix(in srgb, var(--mf-line) 80%, transparent);
 }
 
 .mf-box legend + .mf-item {

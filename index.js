@@ -48,6 +48,8 @@ const DEFAULTS = {
     batchFold: false, 
     longPressMenu: true,    // 메시지 길게 누르기 팝업 (Delete / Hide / Fold) 사용
     selectionMenu: true,    // 글자 선택 후 길게 누르기 팝업 (Edit / Delete selection) 사용
+    rightClickMsg: false,   // 마우스: 메시지 메뉴를 롱프레스 대신 우클릭으로 (터치는 그대로 롱프레스)
+    rightClickSel: false,   // 마우스: 선택 글자 메뉴를 롱프레스 대신 우클릭으로 (터치는 그대로 롱프레스)
     popupDelete: true,      // 길게 누르기 팝업에 Delete 버튼 표시
     popupEdit: false,       // 길게 누르기 팝업에 Edit 버튼 표시 (메시지 전체 편집)
     popupHide: true,        // 길게 누르기 팝업에 Hide / Unhide 버튼 표시
@@ -1223,6 +1225,7 @@ function initLongPress(root, signal) {
     // 'sel' : 이미 선택된 글자 위에서 길게 누르기 → 선택 메뉴
     let mode = 'msg';
     let pressTouch = false;
+    let lastType = 'mouse';   // 마지막 포인터 종류 (contextmenu 가 터치 롱프레스에서 온 건지 구분용)
     let holdMs = holdTime(DEFAULTS.holdMouse, DEFAULTS.holdMouse);
 
     const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal });
@@ -1289,6 +1292,7 @@ function initLongPress(root, signal) {
     };
 
     on(root, 'pointerdown', (e) => {
+        lastType = e.pointerType;
         fired = false;
         mode = 'msg';
         if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -1308,6 +1312,9 @@ function initLongPress(root, signal) {
         // 패널에서 꺼 둔 기능은 시작하지 않음 (선택 메뉴 / 메시지 메뉴 각각)
         const st = settings();
         if (selHit ? !st.selectionMenu : !st.longPressMenu) return;
+
+        // 마우스 + 우클릭 모드면 롱프레스 타이머를 시작하지 않음 (우클릭은 contextmenu 에서 처리)
+        if (!isTouch && (selHit ? st.rightClickSel : st.rightClickMsg)) return;
 
         // 터치 + 본문 영역: 텍스트 선택을 방해하지 않도록 길게 누르기를 시작하지 않음
         if (!selHit && isTouch && TOUCH_TEXT_SELECTABLE && inText && isOnText(e.clientX, e.clientY, e.target.closest('.mes_text'))) return;
@@ -1383,8 +1390,41 @@ function initLongPress(root, signal) {
     on(root, 'click', (e) => {
         if (fired && e.isTrusted) { e.preventDefault(); e.stopPropagation(); fired = false; }
     }, { capture: true });
+
     on(root, 'contextmenu', (e) => {
-        if (timer || fired) e.preventDefault();
+        // 롱프레스 직후 뜨는 브라우저 메뉴 차단 (기존 동작)
+        if (timer || fired) { e.preventDefault(); return; }
+
+        // 여기부터는 마우스 우클릭만. 터치 롱프레스에서 온 건 무시. Shift+우클릭은 브라우저 기본 메뉴 유지
+        if (lastType !== 'mouse' || e.shiftKey) return;
+
+        let mes = e.target.closest?.('.mes') ?? null;
+        if (!mes && e.target === root) mes = findMesAtPoint(root, e.clientX, e.clientY);
+        if (!mes || e.target.closest?.(LP_IGNORE)) return;
+        if (mes.querySelector('textarea.edit_textarea')) return;
+
+        const st = settings();
+        const inText = !!e.target.closest('.mes_text');
+        const selHit = inText && hasSelection() && pointOnSelection(e.clientX, e.clientY);
+
+        if (selHit) {
+            if (!st.selectionMenu || !st.rightClickSel) return;
+            const info = getSelectionInfo();
+            if (!info) return;
+            e.preventDefault();
+            window.getSelection()?.removeAllRanges();
+            showSelectionMenu(info.mes, info);
+        } else {
+            if (!st.longPressMenu || !st.rightClickMsg) return;
+
+            // 글자 위에서는 브라우저 기본 우클릭 메뉴(복사, 검색 등)를 유지
+            const textRoot = e.target.closest?.('.mes_text');
+            if (textRoot && isOnText(e.clientX, e.clientY, textRoot)) return;
+
+            e.preventDefault();
+            window.getSelection()?.removeAllRanges();
+            showLongPressMenu(mes);
+        }
     });
 
     return () => { releaseNow(); cancel(); };
@@ -1567,6 +1607,13 @@ function initSettingsPanel() {
                         </label>
                     </div>
                     <div class="mf-item mf-sub-lp">
+                        <label class="mf-opt" for="mf_rc_msg">
+                            <span class="mf-opt-title">Right-click instead (mouse)<button type="button" class="mf-info" title="On PC, right-click opens the menu instead of long-press. Touch still uses long-press. Right-clicking on text keeps the browser menu. Shift + right-click always opens the browser menu." aria-label="More info" aria-expanded="false"><i class="fa-solid fa-circle-info"></i></button></span>
+                            <span class="mf-switch"><input type="checkbox" id="mf_rc_msg"><span class="mf-slider"></span></span>
+                        </label>
+                        <small class="mf-desc mf-info-desc">On PC, right-click opens the menu instead of long-press. Touch still uses long-press. Right-clicking on text keeps the browser menu. Shift + right-click always opens the browser menu.</small>
+                    </div>
+                    <div class="mf-item mf-sub-lp">
                         <div class="mf-head" style="margin-bottom: 6px;">Menu buttons</div>
                         <label class="mf-opt" for="mf_popup_delete">
                             <span class="mf-opt-title">Delete</span>
@@ -1621,6 +1668,13 @@ function initSettingsPanel() {
                             <span class="mf-opt-title mf-strong">Enable Selection edit &amp; delete</span>
                             <span class="mf-switch"><input type="checkbox" id="mf_selection_menu"><span class="mf-slider"></span></span>
                         </label>
+                    </div>
+                    <div class="mf-item mf-sub-sel">
+                        <label class="mf-opt" for="mf_rc_sel">
+                            <span class="mf-opt-title">Right-click instead (mouse)</span>
+                            <span class="mf-switch"><input type="checkbox" id="mf_rc_sel"><span class="mf-slider"></span></span>
+                        </label>
+                        <small class="mf-desc">Right-click the selected text to open the menu. Touch still uses long-press.</small>
                     </div>
                     <div class="mf-item mf-sub-sel">
                         <div class="mf-head mf-head-row">
@@ -1688,6 +1742,13 @@ function initSettingsPanel() {
     const syncLongPress = () => syncSub('.mf-sub-lp', !!settings().longPressMenu);
     const syncSelection = () => syncSub('.mf-sub-sel', !!settings().selectionMenu);
 
+    // 우클릭 모드가 켜지면 해당 마우스 홀드 슬라이더는 의미가 없으므로 흐리게 표시
+    const syncRc = () => {
+        const st = settings();
+        wrap.querySelector('#mf_hold_mouse').closest('.mf-range').classList.toggle('mf-disabled', !!st.rightClickMsg);
+        wrap.querySelector('#mf_hold_sel_mouse').closest('.mf-range').classList.toggle('mf-disabled', !!st.rightClickSel);
+    };
+
     const bind = (id, key, after) => {
         const el = wrap.querySelector(`#${id}`);
         el.checked = !!settings()[key];
@@ -1705,6 +1766,8 @@ function initSettingsPanel() {
     bind('mf_batch_fold', 'batchFold');
     bind('mf_long_press_menu', 'longPressMenu', syncLongPress);
     bind('mf_selection_menu', 'selectionMenu', syncSelection);
+    bind('mf_rc_msg', 'rightClickMsg', syncRc);
+    bind('mf_rc_sel', 'rightClickSel', syncRc);
     bind('mf_popup_delete', 'popupDelete');
     bind('mf_popup_edit', 'popupEdit');
     bind('mf_popup_hide', 'popupHide');
@@ -1713,6 +1776,7 @@ function initSettingsPanel() {
     bind('mf_popup_label', 'popupLabel');
     syncLongPress();
     syncSelection();
+    syncRc();
 
     // 길게 누르기 시간 슬라이더: 움직이는 동안 숫자 표시, 손을 떼면 저장
     const bindRange = (id, key, fallback, min = HOLD_MIN) => {
@@ -1765,6 +1829,16 @@ function initSettingsPanel() {
     };
     bindHoldButtons('mf_hold_save', 'mf_hold_reset', holdSliders, 'holdSaved', 'Hold time', HOLD_MIN);
     bindHoldButtons('mf_hold_sel_save', 'mf_hold_sel_reset', holdSelSliders, 'holdSelSaved', 'Text selection hold time', SEL_HOLD_MIN);
+
+    // 정보(i) 아이콘 클릭 시 숨겨둔 설명을 펼침/접힘 (label 안의 토글은 건드리지 않음)
+    for (const btn of wrap.querySelectorAll('.mf-info')) {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const open = btn.closest('.mf-item')?.classList.toggle('mf-info-open');
+            btn.setAttribute('aria-expanded', String(!!open));
+        });
+    }
 
     // 접이식 박스 (옵시디언 콜아웃처럼 기본은 접힘): 제목 또는 안내 문구를 누르면 펼침/접힘
     for (const box of wrap.querySelectorAll('.mf-collapsible')) {
